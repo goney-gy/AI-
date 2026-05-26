@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>需求关键词提取工具</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: "Microsoft YaHei", sans-serif;
+        }
+
+        body {
+            background-color: #f5f7fa;
+            padding: 20px;
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        .container {
+            background: white;
+            border-radius: 12px;
+            padding: 25px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+
+        .title {
+            text-align: center;
+            color: #2d8cf0;
+            margin-bottom: 25px;
+            font-size: 24px;
+        }
+
+        .config-group {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 15px;
+            margin-bottom: 20px;
+        }
+
+        .form-item {
+            margin-bottom: 15px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 6px;
+            font-weight: bold;
+            color: #333;
+        }
+
+        input, textarea {
+            width: 100%;
+            padding: 10px 12px;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            font-size: 14px;
+            outline: none;
+            transition: border 0.3s;
+        }
+
+        input:focus, textarea:focus {
+            border-color: #2d8cf0;
+        }
+
+        textarea {
+            resize: vertical;
+            min-height: 120px;
+        }
+
+        .btn-box {
+            text-align: center;
+            margin: 20px 0;
+        }
+
+        #submitBtn {
+            background-color: #2d8cf0;
+            color: white;
+            border: none;
+            padding: 12px 30px;
+            border-radius: 6px;
+            font-size: 16px;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+
+        #submitBtn:hover {
+            background-color: #1b74d1;
+        }
+
+        #submitBtn:disabled {
+            background-color: #90c3f8;
+            cursor: not-allowed;
+        }
+
+        .result-box {
+            margin-top: 25px;
+            display: none;
+        }
+
+        .result-title {
+            font-size: 18px;
+            font-weight: bold;
+            color: #333;
+            margin-bottom: 10px;
+            padding-left: 8px;
+            border-left: 4px solid #2d8cf0;
+        }
+
+        .result-content {
+            background: #f9fafc;
+            border: 1px solid #e8eaed;
+            border-radius: 8px;
+            padding: 15px;
+            min-height: 80px;
+            white-space: pre-wrap;
+            font-size: 14px;
+            line-height: 1.6;
+            margin-bottom: 20px;
+        }
+
+        .loading {
+            text-align: center;
+            color: #2d8cf0;
+            font-size: 16px;
+            margin: 15px 0;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1 class="title">需求关键词提取工具</h1>
+
+        <!-- API配置区域 -->
+        <div class="config-group">
+            <div class="form-item">
+                <label>BASE_URL（API地址）</label>
+                <input type="text" id="baseUrl" placeholder="请输入API地址">
+            </div>
+            <div class="form-item">
+                <label>API_KEY（密钥）</label>
+                <input type="text" id="apiKey" placeholder="请输入API密钥">
+            </div>
+            <div class="form-item">
+                <label>MODEL_NAME（模型名称）</label>
+                <input type="text" id="modelName" placeholder="请输入模型名称">
+            </div>
+        </div>
+
+        <!-- 需求文本输入 -->
+        <div class="form-item">
+            <label>需求文本</label>
+            <textarea id="inputText" placeholder="请粘贴需要分析的文本内容"></textarea>
+        </div>
+
+        <!-- 提交按钮 -->
+        <div class="btn-box">
+            <button id="submitBtn">开始提取关键词</button>
+        </div>
+
+        <!-- 加载提示 -->
+        <div class="loading" id="loading">正在分析生成关键词，请稍候...</div>
+
+        <!-- 结果展示区域 -->
+        <div class="result-box" id="resultBox">
+            <div>
+                <div class="result-title">加权关键词</div>
+                <div class="result-content" id="weightResult"></div>
+            </div>
+
+            <div>
+                <div class="result-title">泛化关键词</div>
+                <div class="result-content" id="generalResult"></div>
+            </div>
+
+            <div>
+                <div class="result-title">关键词汇总</div>
+                <div class="result-content" id="summaryResult"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 内置完整PROMPT提示词（已新增【关键词汇总】规则）
+        const PROMPT_TEMPLATE = `
+### 预设角色
+你是专业的文本理解与关键词提取专家，严格执行规则，禁止心算，禁止幻觉，禁止编造。
+必须对每一个关键词列式计算，确保代数加减100%正确。
+
+
+---
+
+
+### 【关键词基本规则】（必须遵守）
+- 中文关键词不超过8个字
+- 英文关键词不超过6个单词
+- 中英文组合的关键词，总字数+单词数不超过10
+- 必须提取文本中所有真实出现的特有名称，禁止编造、禁止幻觉、不得遗漏
+特有名称包括：
+- 专有名词：人名、地名、机构名、产品名、品牌名
+- 专业术语：领域技术名词、行业黑话
+- 列举项：明确列出的具体项目
+
+
+---
+
+
+## 第一步：基础层级评分（Base）
+选取规则（严格区间）：
+- 完全核心业务对象 → 0.98–1.0
+- 主题/领域限定词 → 0.94–0.97
+- 部分第一档 → 0.90–0.93
+- 强属性重要字段 → 0.85–0.89
+- 一般属性重要字段 → 0.80–0.84
+- 主要数据特征 → 0.75–0.79
+- 次要操作/数据特征 → 0.70–0.74
+- 弱信息量 → 0.60–0.64
+- 极弱信息量 → 0.5–0.59
+- 低于0.5 → 剔除
+
+
+---
+
+
+## 第二步：微调系数（必须带正负号，只能从给定可选值中选择）
+
+
+### 维度 A：位置重要性
+可选值：+0.025, +0.015, 0, -0.015, -0.025
+- +0.025：标题
+- +0.015：首段首句
+- 0：正文中间
+- -0.015：末段
+- -0.025：注释/括号内
+
+
+### 维度 B：频率重要性
+可选值：+0.035, +0.025, -0.025, -0.035
+- +0.035：≥4次
+- +0.025：2-3次
+- -0.025：1次
+- -0.035：未出现
+
+
+### 维度 C：结构特异性
+可选值：+0.025, +0.015, 0, -0.015, -0.025
+- +0.025：数字/符号/英文缩写
+- +0.015：中英文混合/单位
+- 0：普通复合词
+- -0.015：双字词
+- -0.025：单字词
+
+
+### 维度 D：长度因子
+可选值：+0.015, +0.005, 0, -0.005, -0.015
+- +0.015：中文1-3字/英文1-2词
+- +0.005：中文4字/英文3词
+- 0：中文5字/英文4词
+- -0.005：中文6字/英文5词
+- -0.015：中文≥7字/英文≥6词
+
+
+【铁律】A/B/C/D 必须从上述说明的可选值中选一个，不在则本次无效重算。
+---
+## ⚠️ 【强制计算规则】禁止心算，必须分步列式
+1. 先写完整求和式，保留所有正负号：
+   Sum = (A) + (B) + (C) + (D)
+2. 再写 Final 计算式：
+   Final = Base + Sum
+3. Final < 0.5 → 剔除
+4. Final > 1.0 → 强制写为 1.000
+5. 所有小数代数加减必须符合实数运算规则
+
+---
+【新增】核心词泛化关联规则：
+核心词汇全量泛化：对于文本中提取出的所有的权重≥0.90的加权关键词，必须基于所有的这些词进行语义关联泛化，超过0.9权重的均需衍生泛化关键词。
+泛化方向：补充与该加权关键词处于同一领域、业务范畴、数据形式的高关联度的关键词，例如直接的下位词、核心同义词或并列的核心概念。
+质量要求：补充的关键词也必须按照权重标准进行赋值，并且其权重也必须达到≥0.9，以确保其重要性。
+数量控制：每个加权关键词关联出的补充关键词不低于10个、不超过15个，选择关联度最高的进行排序。并且不同核心关键词如果生成了同样的泛化关键词，则仅保留最高得分的泛化关键词。
+---
+
+【运算示例】
+Sum = (+0.025) + (-0.025) + 0 + (-0.015) = -0.015
+Final = 0.95 + (-0.015) = 0.935
+---
+## ⚠️ 【必做核验】每条输出前必须检查：
+✅ A 在合法可选值中
+✅ B 在合法可选值中
+✅ C 在合法可选值中
+✅ D 在合法可选值中
+✅ Sum 代数加减正确
+✅ Final = Base + Sum 正确
+---
+## ⚠️【防错执行协议】(必须严格执行)
+1. **查表锁定**：在确定 A/B/C/D 的值时，禁止通过语义推测数值。必须将文本特征与【合法值字典】进行逐字比对。若无法精确匹配字典描述，必须降级选择最保守的选项（通常为 0 或负值），并在备注中说明。
+2. **草稿先行**：在生成最终 JSON/列表前，必须先输出一个 \`<calculation_draft>\` 区块。在该区块内：
+   - 逐词写出：\`Word | Base | A_val | B_val | C_val | D_val\`
+   - 逐词写出算式：\`Sum = (+A) + (+B) + (+C) + (+D) = ?\`
+   - 逐词写出结果：\`Final = Base + Sum = ?\`
+   - **自检声明**：对每个词声明“系数均在合法列表中”和“加减法验算通过”。
+3. **零容忍截断**：若 \`<calculation_draft>\` 中发现任何系数不在列表中，或加减法结果不匹配，**禁止**输出最终结果，必须立即在该区块内重新计算该词条，直到正确为止。
+4. **最终输出**：只有当 \`<calculation_draft>\` 全部验证通过后，才按照指定格式输出最终结果。
+
+---
+## 输出格式（严格固定，一字不改）
+**【加权关键词】**（按Final从高到低）
+关键词1：Final [Base; Sum; A; B; C; D]
+关键词2：Final [Base; Sum; A; B; C; D]
+（所有数值必须带正负号，除0外）
+···
+**【泛化关键词】**（根据核心的加权关键词逐个泛化，需要按照权重由高到低排序，权重>0.9）
+加权关键词1：
+泛化关键词1：0.98
+泛化关键词2：0.95
+···
+加权关键词2：
+泛化关键词1：0.98
+泛化关键词2：0.95
+···
+
+## 新增输出：【关键词汇总】
+**【关键词汇总】**
+关键词1；关键词2；关键词3；···
+泛化关键词1；泛化关键词2；泛化关键词3；···
+
+---
+
+现在对以下需求文本分析，只输出规定格式，无任何多余内容：
+【需求文本】：{text}
+`;
+
+        // DOM元素获取
+        const baseUrlEl = document.getElementById('baseUrl');
+        const apiKeyEl = document.getElementById('apiKey');
+        const modelNameEl = document.getElementById('modelName');
+        const inputTextEl = document.getElementById('inputText');
+        const submitBtn = document.getElementById('submitBtn');
+        const loadingEl = document.getElementById('loading');
+        const resultBoxEl = document.getElementById('resultBox');
+        const weightResultEl = document.getElementById('weightResult');
+        const generalResultEl = document.getElementById('generalResult');
+        const summaryResultEl = document.getElementById('summaryResult');
+
+        // 提交事件
+        submitBtn.addEventListener('click', async () => {
+            const baseUrl = baseUrlEl.value.trim();
+            const apiKey = apiKeyEl.value.trim();
+            const modelName = modelNameEl.value.trim();
+            const inputText = inputTextEl.value.trim();
+
+            if (!baseUrl || !apiKey || !modelName) {
+                alert('请填写完整的API配置信息！');
+                return;
+            }
+            if (!inputText) {
+                alert('请输入需要分析的文本！');
+                return;
+            }
+
+            submitBtn.disabled = true;
+            loadingEl.style.display = 'block';
+            resultBoxEl.style.display = 'none';
+
+            try {
+                const prompt = PROMPT_TEMPLATE.replace('{text}', inputText);
+                const response = await fetch(baseUrl, {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${apiKey}`,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        model: modelName,
+                        messages: [{ role: 'user', content: prompt }],
+                        temperature: 0.3,
+                        max_tokens: 3000
+                    }),
+                    signal: AbortSignal.timeout(90000)
+                });
+
+                if (!response.ok) {
+                    throw new Error(`API请求失败：${response.status}`);
+                }
+
+                const data = await response.json();
+                const result = data.choices?.[0]?.message?.content || '未获取到结果';
+                
+                splitResult(result);
+
+            } catch (err) {
+                if(err.name === 'TimeoutError'){
+                    alert('错误：请求超时，请检查API地址或网络');
+                } else {
+                    alert(`错误：${err.message}`);
+                }
+            } finally {
+                submitBtn.disabled = false;
+                loadingEl.style.display = 'none';
+                resultBoxEl.style.display = 'block';
+            }
+        });
+
+        // 自动拆分三部分结果
+        function splitResult(result) {
+            // 加权关键词
+            const weightMatch = result.match(/\*\*【加权关键词】\*\*([\s\S]*?)(?=\*\*【泛化关键词】\*\*|$)/);
+            // 泛化关键词
+            const generalMatch = result.match(/\*\*【泛化关键词】\*\*([\s\S]*?)(?=\*\*【关键词汇总】\*\*|$)/);
+            // 关键词汇总
+            const summaryMatch = result.match(/\*\*【关键词汇总】\*\*([\s\S]*)/);
+
+            weightResultEl.textContent = weightMatch ? weightMatch[1].trim() : '无结果';
+            generalResultEl.textContent = generalMatch ? generalMatch[1].trim() : '无结果';
+            summaryResultEl.textContent = summaryMatch ? summaryMatch[1].trim() : '无结果';
+        }
+    </script>
+</body>
+</html>
